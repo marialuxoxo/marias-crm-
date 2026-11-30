@@ -17,7 +17,7 @@ const KANAL = ["—","Telefon","LinkedIn","XING","Post","E-Mail"];
 const NEWS = ["—","Warteliste","erstmal nicht","angefragt","Opt-in bestätigt"];
 const ACT_KINDS = ["Anruf","Notiz","E-Mail","Meeting"];
 const REACHED = new Set(["kontaktiert","Rückruf vereinbart","Infos zugesagt","kein Interesse"]);
-const RAIL_CAP = 300, LIST_STEP = 200, CHART_DAYS = 14;
+const RAIL_STEP = 300, LIST_STEP = 200, CHART_DAYS = 14;
 const WEEKDAY = ["Sonntag","Montag","Dienstag","Mittwoch","Donnerstag","Freitag","Samstag"];
 
 /* ---------- Helfer ---------- */
@@ -209,7 +209,7 @@ function noteSnippet(c, q){
 
 /* ---------- UI-Zustand & Routing ---------- */
 let view = "work", curId = null, filter = "todo", railQ = "";
-let seg = "all", listQ = "", listStatus = "alle", listSort = {k: "name", dir: 1}, listLimit = LIST_STEP;
+let railCap = RAIL_STEP, seg = "all", listQ = "", listStatus = "alle", listSort = {k: "name", dir: 1}, listLimit = LIST_STEP;
 let dayK = today(), dayMode = "chrono", actKind = "Anruf", showPersonForm = false;
 
 function parseHash(){
@@ -363,9 +363,12 @@ function renderRail(){
   const segs = STAGES.filter(x => x.s && (cnt[x.k] || seg === x.k));
   $("segs").innerHTML = segs.length ? `<span class="tiny" style="align-self:center">Versuche:</span><button class="chip ${seg === "all" ? "on" : ""}" data-s="all">alle</button>` +
     segs.map(x => `<button class="chip ${seg === x.k ? "on" : ""}" data-s="${x.k}" title="${esc(x.l)}">${x.s} <b>${cnt[x.k] || 0}</b></button>`).join("") : "";
-  $("segs").querySelectorAll("[data-s]").forEach(b => b.onclick = () => { seg = b.dataset.s; jumpIntoFilter(); render(); });
+  $("segs").querySelectorAll("[data-s]").forEach(b => b.onclick = () => { seg = b.dataset.s; railCap = RAIL_STEP; jumpIntoFilter(); render(); });
   const fl = filteredRail(); const list = $("list");
-  const shown = fl.slice(0, RAIL_CAP);
+  // Der offene Kontakt soll immer in der Liste stehen, auch wenn er weit hinten liegt
+  const ci = fl.findIndex(c => c.id === curId);
+  if (ci >= railCap) railCap = Math.ceil((ci + 1) / RAIL_STEP) * RAIL_STEP;
+  const shown = fl.slice(0, railCap), keepScroll = list.scrollTop;
   list.innerHTML = shown.map(c => {
     const r = get(c.id); const on = c.id === curId ? " on" : "";
     const n = r.status === "nicht erreicht" ? triesOf(c.id) : 0;
@@ -374,11 +377,20 @@ function renderRail(){
     return `<button class="row${on}" data-id="${esc(c.id)}"><span class="dot" style="background:${sc(r.status)}"></span>` +
       `<span style="min-width:0"><span class="n">${esc(c.name)}</span><span class="s">${esc(c.ort)} · ${esc(gfName(c.gf)) || "—"}${due}</span></span></button>`;
   }).join("")
-    + (fl.length > RAIL_CAP ? `<div class="more">… und ${fl.length - RAIL_CAP} weitere. Nutze die Suche oben, um sie zu finden.</div>` : "")
+    + (fl.length > railCap ? `<div class="more">${shown.length} von ${fl.length} angezeigt
+        <button class="btn small" id="railmore" style="margin-top:6px">Mehr laden (+${Math.min(RAIL_STEP, fl.length - railCap)})</button>
+        <button class="linkbtn" id="railall" style="margin-left:6px">alle ${fl.length} anzeigen</button></div>` : "")
     + (fl.length === 0 ? `<div class="more">Keine Treffer. Filter oder Suche anpassen.</div>` : "");
   list.querySelectorAll(".row").forEach(b => b.onclick = () => { $("rail").classList.add("hidden"); openContact(b.dataset.id); });
+  if ($("railmore")) { $("railmore").onclick = () => { railCap += RAIL_STEP; renderRail(); }; $("railall").onclick = () => { railCap = fl.length; renderRail(); }; }
+  list.scrollTop = keepScroll;
   const on = list.querySelector(".row.on"); if (on && !isVisible(on, list)) on.scrollIntoView({block: "nearest"});
 }
+// Beim Runterscrollen automatisch weitere Kontakte nachladen
+$("list").addEventListener("scroll", () => {
+  const l = $("list");
+  if ($("railmore") && l.scrollTop + l.clientHeight > l.scrollHeight - 200) { railCap += RAIL_STEP; renderRail(); }
+});
 const isVisible = (el, box) => { const a = el.getBoundingClientRect(), b = box.getBoundingClientRect(); return a.top >= b.top && a.bottom <= b.bottom; };
 
 function step(d, beforeChange){
@@ -1055,7 +1067,7 @@ $("gq").onkeydown = e => {
 /* ---------- Statische Bedienelemente ---------- */
 $("q").oninput = e => { railQ = e.target.value; renderRail(); renderWork(); };
 function setRailFilter(f, s){
-  filter = f; if (s) seg = s;
+  filter = f; if (s) seg = s; railCap = RAIL_STEP;
   document.querySelectorAll("#chips .chip").forEach(x => x.classList.toggle("on", x.dataset.f === f));
 }
 /** Nach Filterwechsel: steht der offene Kontakt nicht in der neuen Liste, beim ersten Treffer starten */
