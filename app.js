@@ -326,17 +326,30 @@ function stageOf(id){
   return "erreicht";
 }
 
+/* ---------- Phasen: Listen zum Durchblättern ---------- */
+const PHASES = [
+  {k:"todo", l:"Zu erledigen", d:"nicht kontaktiert, nicht erreicht und fällige Wiedervorlagen", f: r => isOpen(r.status) || isDue(r)},
+  {k:"offen", l:"Nicht kontaktiert", c:"#94A3B8", f: r => r.status === "offen"},
+  {k:"nicht", l:"Angerufen, nicht erreicht", c:"#5E6E82", f: r => r.status === "nicht erreicht"},
+  {k:"kontaktiert", l:"Erreicht (kontaktiert)", c:"#0C6E68", f: r => r.status === "kontaktiert"},
+  {k:"rueckruf", l:"Rückruf vereinbart", c:"#B87A22", f: r => r.status === "Rückruf vereinbart"},
+  {k:"bro", l:"Broschüre gesendet", c:"#2E7D32", f: r => !!(r.broschuere && r.broschuere.sent)},
+  {k:"zusage", l:"Infos zugesagt", c:"#2E7D32", f: r => r.status === "Infos zugesagt"},
+  {k:"wl", l:"Warteliste", c:"#0C6E68", f: r => r.newsletter === "Warteliste"},
+  {k:"nein", l:"Kein Interesse", c:"#9A3B2E", f: r => r.status === "kein Interesse"},
+  {k:"faellig", l:"Wiedervorlage fällig", c:"#B87A22", f: r => isDue(r)},
+  {k:"alle", l:"Alle Firmen", f: () => true}];
+const phase = k => PHASES.find(x => x.k === k) || PHASES[0];
+const phaseCount = k => { const f = phase(k).f; return contacts.reduce((n, c) => n + (f(get(c.id)) ? 1 : 0), 0); };
+const SEG_PHASES = new Set(["todo", "nicht", "alle"]); // dort ist die Unterteilung nach Versuchen sinnvoll
+
 /* ---------- Abarbeiten: Liste links ---------- */
 const isDue = r => r.followUp && r.followUp <= today() && r.status !== "kein Interesse";
 function filteredRail(ignoreSeg){
   const q = parseQ(railQ), td = today();
   const res = contacts.filter(c => {
     const r = get(c.id);
-    // Zu erledigen: noch nicht erreicht – plus fällige Wiedervorlagen (z. B. vereinbarter Rückruf)
-    if (filter === "todo" && !isOpen(r.status) && !isDue(r)) return false;
-    if (filter === "nicht" && r.status !== "nicht erreicht") return false;
-    if (filter === "erreicht" && !REACHED.has(r.status)) return false;
-    if (filter === "faellig" && !isDue(r)) return false;
+    if (!phase(filter).f(r)) return false;
     if (!ignoreSeg && seg !== "all" && stageOf(c.id) !== seg) return false;
     return !q.terms.length || !!match(c, q);
   });
@@ -351,7 +364,8 @@ let rankKey = "", rankMap = new Map();
 function railRank(){
   const td = today(), key = filter + "|" + seg + "|" + railQ + "|" + td;
   if (key === rankKey) return rankMap;
-  const prio = c => { const r = get(c.id); if (isDue(r)) return 0; if (r.status === "nicht erreicht") return r.lastContact && r.lastContact < td ? 1 : 3; return 2; };
+  // Anruf-Priorität nur in den Anruflisten; andere Phasen in normaler Listenreihenfolge
+  const prio = c => { if (!SEG_PHASES.has(filter)) return 0; const r = get(c.id); if (isDue(r)) return 0; if (r.status === "nicht erreicht") return r.lastContact && r.lastContact < td ? 1 : 3; return 2; };
   rankMap = new Map(contacts.map((c, i) => [prio(c), i, c.id]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map((x, i) => [x[2], i]));
   rankKey = key;
   return rankMap;
@@ -360,7 +374,8 @@ function renderRail(){
   const td = today();
   // Versuchs-Gruppen mit Anzahl (bezogen auf den gewählten Filter)
   const cnt = {}; filteredRail(true).forEach(c => { const k = stageOf(c.id); cnt[k] = (cnt[k] || 0) + 1; });
-  const segs = STAGES.filter(x => x.s && (cnt[x.k] || seg === x.k));
+  const segs = SEG_PHASES.has(filter) ? STAGES.filter(x => x.s && (cnt[x.k] || seg === x.k)) : [];
+  $("phase").innerHTML = PHASES.map(x => `<option value="${x.k}" ${x.k === filter ? "selected" : ""}>${esc(x.l)} · ${phaseCount(x.k)}</option>`).join("");
   $("segs").innerHTML = segs.length ? `<span class="tiny" style="align-self:center">Versuche:</span><button class="chip ${seg === "all" ? "on" : ""}" data-s="all">alle</button>` +
     segs.map(x => `<button class="chip ${seg === x.k ? "on" : ""}" data-s="${x.k}" title="${esc(x.l)}">${x.s} <b>${cnt[x.k] || 0}</b></button>`).join("") : "";
   $("segs").querySelectorAll("[data-s]").forEach(b => b.onclick = () => { seg = b.dataset.s; railCap = RAIL_STEP; jumpIntoFilter(); render(); });
@@ -448,7 +463,8 @@ function renderWork(){
       <div>${describe(e)}</div>${txt && e.type === "act" ? `<div class="tl-note">${esc(txt)}</div>` : ""}</div>`;
   }).join("") : `<div class="empty">Noch keine Aktivität.</div>`;
   const posLbl = pos >= 0 ? `KONTAKT ${pos + 1} / ${fl.length}` : (REACHED.has(r.status) && filter === "todo" ? `ERREICHT ✓ – NICHT MEHR IN DER LISTE`
-    : seg !== "all" ? `JETZT „${(STAGES.find(x => x.k === stageOf(curId)) || {}).l || r.status}“ – NICHT MEHR IN DIESER GRUPPE` : `AUSSERHALB DES FILTERS`);
+    : seg !== "all" ? `JETZT „${(STAGES.find(x => x.k === stageOf(curId)) || {}).l || r.status}“ – NICHT MEHR IN DIESER GRUPPE`
+    : `JETZT „${r.status.toUpperCase()}“ – NICHT MEHR IN „${phase(filter).l.toUpperCase()}“`);
 
   $("main").innerHTML = `<div class="rec">
    <div class="navrow"><span class="pos mono">${posLbl}</span>
@@ -610,7 +626,8 @@ function listRows(){
   const out = [];
   for (const c of contacts) {
     const r = get(c.id);
-    if (listStatus.startsWith("stage:")) { if (stageOf(c.id) !== listStatus.slice(6)) continue; }
+    if (listStatus.startsWith("phase:")) { if (!phase(listStatus.slice(6)).f(r)) continue; }
+    else if (listStatus.startsWith("stage:")) { if (stageOf(c.id) !== listStatus.slice(6)) continue; }
     else if (listStatus === "faellig") { if (!isDue(r)) continue; }
     else if (listStatus === "broschuere") { if (!r.broschuere.sent) continue; }
     else if (listStatus === "warteliste") { if (r.newsletter !== "Warteliste") continue; }
@@ -636,7 +653,8 @@ function renderList(){
       <div class="filters">
         <div class="search">⌕<input id="lq" placeholder="Firma, Person, Ort, PLZ, Telefon oder Notizen durchsuchen…"></div>
         <select id="ls"><option value="alle">Alle Status</option>${STATUS.map(s => `<option value="${esc(s.k)}">${esc(s.k)}</option>`).join("")}
-          <optgroup label="Pipeline">${STAGES.map(x => `<option value="stage:${x.k}">${esc(x.l)}</option>`).join("")}</optgroup>
+          <optgroup label="Phasen">${PHASES.filter(x => x.c).map(x => `<option value="phase:${x.k}">${esc(x.l)}</option>`).join("")}</optgroup>
+          <optgroup label="Nach Versuchen">${STAGES.filter(x => x.s).map(x => `<option value="stage:${x.k}">${esc(x.l)}</option>`).join("")}</optgroup>
           <option value="faellig">⏰ Wiedervorlage fällig</option><option value="broschuere">📄 Broschüre gesendet</option><option value="warteliste">★ Warteliste</option></select>
       </div>
       <div class="tablewrap"><table><thead><tr id="lhead"></tr></thead><tbody id="lbody"></tbody></table></div>
@@ -649,15 +667,20 @@ function renderList(){
   renderListBody();
 }
 function renderPipe(){
-  const cnt = {}; contacts.forEach(c => { const k = stageOf(c.id); cnt[k] = (cnt[k] || 0) + 1; });
-  const sel = listStatus.startsWith("stage:") ? listStatus.slice(6) : "";
-  const workable = ["neu", "n1", "n2", "n3"].includes(sel);
-  $("pipe").innerHTML = STAGES.map(x => `<button class="stage ${sel === x.k ? "on" : ""}" data-st="${x.k}" style="--c:${x.c}">
-      <span class="v">${cnt[x.k] || 0}</span><span class="l">${esc(x.l)}</span></button>`).join("")
-    + (workable ? `<button class="btn petrol small pwork" id="pwork">▶ Diese ${cnt[sel] || 0} abarbeiten</button>` : "");
-  $("pipe").querySelectorAll(".stage").forEach(b => b.onclick = () => {
-    listStatus = sel === b.dataset.st ? "alle" : "stage:" + b.dataset.st; listLimit = LIST_STEP; $("ls").value = listStatus; renderListBody(); });
-  if ($("pwork")) $("pwork").onclick = () => { setRailFilter("alle", sel); railQ = ""; $("q").value = ""; curId = null; location.hash = "#/"; };
+  const sc2 = {}; contacts.forEach(c => { const k = stageOf(c.id); sc2[k] = (sc2[k] || 0) + 1; });
+  const selP = listStatus.startsWith("phase:") ? listStatus.slice(6) : "", selS = listStatus.startsWith("stage:") ? listStatus.slice(6) : "";
+  const n = selP ? phaseCount(selP) : selS ? (sc2[selS] || 0) : 0;
+  $("pipe").innerHTML = PHASES.filter(x => x.c && x.k !== "faellig").map(x => `<button class="stage ${selP === x.k || (x.k === "nicht" && selS && selS !== "neu") ? "on" : ""}" data-ph="${x.k}" style="--c:${x.c}">
+      <span class="v">${phaseCount(x.k)}</span><span class="l">${esc(x.l)}</span>
+      ${x.k === "nicht" ? `<span class="subs">${STAGES.filter(y => /^n\d/.test(y.k)).map(y => `<span class="sub ${selS === y.k ? "on" : ""}" data-sg="${y.k}" title="${esc(y.l)}">${y.s} ${sc2[y.k] || 0}</span>`).join("")}</span>` : ""}</button>`).join("")
+    + (n ? `<button class="btn petrol small pwork" id="pwork">▶ Diese ${n} der Reihe nach abarbeiten</button>` : "");
+  $("pipe").querySelectorAll(".stage").forEach(b => b.onclick = e => {
+    const sg = e.target.closest("[data-sg]");
+    listStatus = sg ? (selS === sg.dataset.sg ? "alle" : "stage:" + sg.dataset.sg) : (selP === b.dataset.ph ? "alle" : "phase:" + b.dataset.ph);
+    listLimit = LIST_STEP; $("ls").value = listStatus; renderListBody(); });
+  if ($("pwork")) $("pwork").onclick = () => {
+    if (selP) setRailFilter(selP, "all"); else setRailFilter("nicht", selS);
+    railQ = ""; $("q").value = ""; curId = null; location.hash = "#/"; };
 }
 function renderListBody(){
   renderPipe();
@@ -1067,15 +1090,14 @@ $("gq").onkeydown = e => {
 /* ---------- Statische Bedienelemente ---------- */
 $("q").oninput = e => { railQ = e.target.value; renderRail(); renderWork(); };
 function setRailFilter(f, s){
-  filter = f; if (s) seg = s; railCap = RAIL_STEP;
-  document.querySelectorAll("#chips .chip").forEach(x => x.classList.toggle("on", x.dataset.f === f));
+  filter = f; if (s) seg = s; if (!SEG_PHASES.has(f)) seg = "all"; railCap = RAIL_STEP;
 }
 /** Nach Filterwechsel: steht der offene Kontakt nicht in der neuen Liste, beim ersten Treffer starten */
 function jumpIntoFilter(){
   const f = filteredRail();
   if (f.length && !f.some(x => x.id === curId)) { curId = f[0].id; history.replaceState(null, "", "#/kontakt/" + encodeURIComponent(curId)); }
 }
-$("chips").querySelectorAll(".chip").forEach(b => b.onclick = () => { setRailFilter(b.dataset.f); jumpIntoFilter(); render(); });
+$("phase").onchange = e => { setRailFilter(e.target.value, "all"); jumpIntoFilter(); render(); };
 $("menu").onclick = () => $("rail").classList.toggle("hidden");
 $("backup").onclick = exportAll;
 window.addEventListener("keydown", e => {

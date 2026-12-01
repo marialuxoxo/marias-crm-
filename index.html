@@ -37,13 +37,7 @@
     <aside id="rail" class="hidden">
       <div style="padding:12px;border-bottom:1px solid var(--line)">
         <div class="search">⌕<input id="q" placeholder="Liste filtern…"></div>
-        <div class="chips" id="chips">
-          <button class="chip on" data-f="todo" title="Offen und nicht erreicht – Erreichte verschwinden aus der Liste">Zu erledigen</button>
-          <button class="chip" data-f="nicht">Nicht erreicht</button>
-          <button class="chip" data-f="faellig">Wiedervorlage</button>
-          <button class="chip" data-f="erreicht">Erreicht</button>
-          <button class="chip" data-f="alle">Alle</button>
-        </div>
+        <label class="phasesel"><span class="tiny mono">PHASE</span><select id="phase" title="Welche Liste du abarbeitest"></select></label>
         <div class="chips segs" id="segs"></div>
         <div class="dash">
           <a class="tile" href="#/tag"><div class="tn" id="d-calls">0</div><div class="tl">Anrufe heute</div></a>
