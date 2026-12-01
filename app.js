@@ -22,6 +22,21 @@ const WEEKDAY = ["Sonntag","Montag","Dienstag","Mittwoch","Donnerstag","Freitag"
 
 /* ---------- Helfer ---------- */
 const $ = id => document.getElementById(id);
+// Hat der Browser noch eine ältere index.html zwischengespeichert, fehlen neue Bedienelemente.
+// Dann hier ergänzen, statt dass die ganze App abbricht.
+(function ensureShell(){
+  const old = $("chips"), search = $("q") && $("q").parentElement;
+  if (!$("phase") && search) {
+    const lab = document.createElement("label"); lab.className = "phasesel";
+    lab.innerHTML = '<span class="tiny mono">PHASE</span><select id="phase"></select>';
+    search.after(lab);
+  }
+  if (!$("segs") && $("phase")) {
+    const d = document.createElement("div"); d.className = "chips segs"; d.id = "segs";
+    $("phase").parentElement.after(d);
+  }
+  if (old) old.remove();
+})();
 const pad = n => String(n).padStart(2, "0");
 const dayKey = t => { const d = t instanceof Date ? t : new Date(t); return d.getFullYear()+"-"+pad(d.getMonth()+1)+"-"+pad(d.getDate()); };
 const today = () => dayKey(new Date());
