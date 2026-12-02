@@ -262,8 +262,12 @@ function render(){
 /* ---------- Kennzahlen ---------- */
 /** Anrufversuch = jeder Status außer „offen" (auch „nicht erreicht") oder eine erfasste Aktivität „Anruf" */
 const isAttempt = e => (e.type === "status" && e.to !== "offen") || (e.type === "act" && e.kind === "Anruf");
+/* Zähler eines Tages zurücksetzen: Einträge vor dem Zeitpunkt zählen nicht mehr mit
+   (Status und Notizen bleiben, nichts wird gelöscht – rückgängig machbar) */
+const resetAt = k => (meta.resets || {})[k] || 0;
+const live = e => e.t > resetAt(dayKey(e.t));
 function dayStats(k){
-  const evs = log.filter(e => dayKey(e.t) === k);
+  const evs = log.filter(e => dayKey(e.t) === k && live(e));
   const final = new Map();
   evs.forEach(e => { if (e.type === "status") final.set(e.c, e.to); });
   const attempts = [...new Set(evs.filter(isAttempt).map(e => e.c))];
@@ -285,7 +289,7 @@ function attemptsPerDay(){
   const m = new Map();
   const seen = new Set();
   for (const e of log) {
-    if (!isAttempt(e)) continue;
+    if (!isAttempt(e) || !live(e)) continue;
     const k = dayKey(e.t), key = k + "|" + e.c;
     if (seen.has(key)) continue; seen.add(key);
     m.set(k, (m.get(k) || 0) + 1);
@@ -297,7 +301,7 @@ let triesV = -1, tries = new Map();
 function triesOf(id){
   if (triesV !== logVersion) {
     tries = new Map();
-    for (const e of log) if (e.type === "status" && e.to === "nicht erreicht") tries.set(e.c, (tries.get(e.c) || 0) + 1);
+    for (const e of log) if (e.type === "status" && e.to === "nicht erreicht" && live(e)) tries.set(e.c, (tries.get(e.c) || 0) + 1);
     triesV = logVersion;
   }
   return tries.get(id) || 0;
@@ -763,6 +767,7 @@ function renderDay(){
       <div class="daynav ml"><button class="iconbtn" id="dprev" title="Vorheriger Tag">‹</button>
         <input type="date" id="dpick" value="${k}" max="${td}"><button class="iconbtn" id="dnext" ${k >= td ? "disabled" : ""} title="Nächster Tag">›</button>
         ${k !== td ? `<button class="btn small" id="dtoday">Heute</button>` : ""}
+        <button class="btn small" id="dreset" title="Anrufe und Verlauf dieses Tages auf 0 setzen – Status und Notizen bleiben">↺ Zähler zurücksetzen</button>
         <button class="btn small petrol" id="dcopy" title="Anrufliste dieses Tages als PDF herunterladen">📄 Tagesliste als PDF</button></div></div>
     <div class="kpis">
       ${kpi(st.anrufe, "Anrufversuche", `${st.erreicht} erreicht · ${st.nicht} nicht erreicht`)}
@@ -781,6 +786,7 @@ function renderDay(){
     <div class="cols">
       <div class="panel"><h2>Was ich gemacht habe <span class="tiny">${plural(st.evs.length, "Eintrag", "Einträge")}</span>
         <span class="seg"><button data-m="chrono" class="${dayMode === "chrono" ? "on" : ""}">Zeitlich</button><button data-m="group" class="${dayMode === "group" ? "on" : ""}">Nach Firma</button></span></h2>
+        ${resetAt(k) ? `<div class="empty" style="padding:0 0 8px">↺ Zähler um ${timeOf(resetAt(k))} zurückgesetzt – frühere Einträge zählen nicht mit. <button class="linkbtn" id="dundo">Rückgängig</button></div>` : ""}
         ${st.evs.length ? (dayMode === "chrono" ? chrono : grouped) : `<div class="empty">An diesem Tag wurde nichts erfasst.</div>`}
       </div>
       <div>
@@ -801,6 +807,11 @@ function renderDay(){
   $("dnext").onclick = () => go(addDays(k, 1));
   $("dpick").onchange = e => { if (e.target.value) go(e.target.value); };
   if ($("dtoday")) $("dtoday").onclick = () => go(td);
+  $("dreset").onclick = () => {
+    if (!confirm(`Anrufe für ${longDate(k)} auf 0 setzen?\n\nStatus, Notizen und Broschüren der Firmen bleiben wie sie sind – es zählt nur ab jetzt neu. Kann rückgängig gemacht werden.`)) return;
+    meta.resets = meta.resets || {}; meta.resets[k] = Date.now(); logVersion++; save(); render(); toast("Zähler zurückgesetzt");
+  };
+  if ($("dundo")) $("dundo").onclick = () => { delete meta.resets[k]; logVersion++; save(); render(); toast("Zurücksetzen rückgängig gemacht"); };
   document.querySelectorAll(".bcol").forEach(b => b.onclick = () => go(b.dataset.d));
   document.querySelectorAll("[data-m]").forEach(b => b.onclick = () => { dayMode = b.dataset.m; renderDay(); });
   document.querySelectorAll("[data-done]").forEach(b => b.onclick = () => { const id = b.dataset.done; rec(id).followUp = ""; logEv(id, "followup", {to: ""}); save(); renderDay(); });
@@ -817,7 +828,7 @@ function loadScript(src){
 }
 /** Alle Firmen, die an diesem Tag angerufen wurden – in der Reihenfolge des ersten Anrufs */
 function dayCallRows(k){
-  const evs = log.filter(e => dayKey(e.t) === k);
+  const evs = log.filter(e => dayKey(e.t) === k && live(e));
   const order = [], seen = new Set();
   evs.forEach(e => { if (isAttempt(e) && !seen.has(e.c)) { seen.add(e.c); order.push(e.c); } });
   return order.map(id => {
